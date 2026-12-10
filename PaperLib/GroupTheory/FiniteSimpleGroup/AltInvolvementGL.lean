@@ -63,12 +63,17 @@ theorem alt_involvement_gl_dim_zero_impossible
     ¬ Function.Surjective φ := by
   intro hsurj
   let g : alternatingGroup (Fin 9) :=
-    ⟨Equiv.swap (0 : Fin 9) 1 * Equiv.swap 1 2, by decide⟩
+    ⟨Equiv.swap (0 : Fin 9) 1 * Equiv.swap 1 2, by
+      rw [Equiv.Perm.mem_alternatingGroup, map_mul,
+        Equiv.Perm.sign_swap (by decide : (0 : Fin 9) ≠ 1),
+        Equiv.Perm.sign_swap (by decide : (1 : Fin 9) ≠ 2)]
+      decide⟩
   obtain ⟨x, hx⟩ := hsurj g
   have hx1 : x = 1 := Subsingleton.elim x 1
   rw [hx1, map_one] at hx
-  have hne : (1 : alternatingGroup (Fin 9)) ≠ g := by decide
-  exact hne hx
+  have h0 : (1 : alternatingGroup (Fin 9)).1 (0 : Fin 9) = g.1 0 := congrArg (fun σ ↦ σ.1 0) hx
+  revert h0
+  decide
 
 end GroupTheory
 
