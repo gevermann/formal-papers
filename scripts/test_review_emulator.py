@@ -21,6 +21,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -55,6 +56,7 @@ def _write_clean_package(root: Path) -> Path:
         '    source_category: "arxiv"\n    arxiv: "2601.00001"\n    arxiv_version: "v1"\n'
         'automation:\n  methods:\n    - method: "autonomous"\n'
         'status:\n  sorry_count: 0\n  sorry_in_definitions: 0\n'
+        '  scope: "partial orders and lattice theory"\n'
         '  main_results:\n    - declaration: "Papers.arxiv_2601_00001.thm_main"\n'
         '      file: "Papers/arxiv_2601_00001/Main.lean"\n      sorry_count: 0\n'
         'review:\n  status: "agent-reviewed"\n',
@@ -76,7 +78,7 @@ def _write_clean_package(root: Path) -> Path:
     (papers / "Main.lean").write_text(
         "/- CC BY 4.0 attribution -/\nmodule\npublic section\n"
         "namespace Papers.arxiv_2601_00001\n"
-        "/-- `thm:main` -/\n"
+        "/-- `thm:main`: handles `(0.1 : ℝ)` and `foo_iff.1` cleanly. -/\n"
         "theorem thm_main : True := by simp\n"
         "end Papers.arxiv_2601_00001\n",
         encoding="utf-8",
@@ -84,7 +86,7 @@ def _write_clean_package(root: Path) -> Path:
     (papers / "NonVacuity.lean").write_text(
         "/- CC BY 4.0 attribution -/\nmodule\npublic section\n"
         "namespace Papers.arxiv_2601_00001\n"
-        "example : True := thm_main\n"
+        "theorem witness_ok : True := thm_main\n"
         "end Papers.arxiv_2601_00001\n",
         encoding="utf-8",
     )
@@ -92,45 +94,53 @@ def _write_clean_package(root: Path) -> Path:
 
 
 class TestReviewEmulator(unittest.TestCase):
-    def test_clean_package_passes_including_classical_choice_disclosure(self) -> None:
+    def test_clean_package_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pkg = _write_clean_package(Path(tmp))
             findings = re_mod.emulate_review(pkg)
             self.assertEqual(findings, [])
 
-    def test_detects_omitted_tex_result_and_missing_source(self) -> None:
+    def test_coverage_token_matching_and_missing_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pkg = _write_clean_package(Path(tmp))
             (pkg / ".source" / "main.tex").write_text(
                 "\\documentclass{article}\n\\begin{document}\n"
-                "\\begin{theorem}\\label{thm:main} Main. \\end{theorem}\n"
+                "\\begin{theorem}\\label{thm:1} One. \\end{theorem}\n"
                 "\\begin{proposition}\\label{prop:missing_side} Extra. \\end{proposition}\n"
                 "\\end{document}\n",
                 encoding="utf-8",
             )
+            main_lean = pkg / "Papers" / "arxiv_2601_00001" / "Main.lean"
+            main_lean.write_text(
+                main_lean.read_text(encoding="utf-8") + "\n-- TODO: prop:missing_side\ntheorem thm10 : True := trivial\n",
+                encoding="utf-8",
+            )
             findings = re_mod.emulate_review(pkg)
-            self.assertTrue(any(f.pillar == "suitability-and-scope" and "prop:missing_side" in f.message for f in findings))
+            msgs = "\n".join(f.message for f in findings)
+            self.assertIn("thm:1", msgs)
+            self.assertIn("prop:missing_side", msgs)
 
             bad_src = re_mod.emulate_review(pkg, source_dir=pkg / "nonexistent")
             self.assertTrue(any("not found" in f.message for f in bad_src))
 
-    def test_detects_forward_only_and_passthrough_without_false_positive_on_simp(self) -> None:
+    def test_passthrough_and_forward_heuristics(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pkg = _write_clean_package(Path(tmp))
             main_lean = pkg / "Papers" / "arxiv_2601_00001" / "Main.lean"
             main_lean.write_text(
                 main_lean.read_text(encoding="utf-8")
                 + "\ntheorem lemma_2_4_forward : True := trivial\n"
-                + "theorem pass_through (h : True) : True := h\n",
+                + "theorem pass_through (h : True) : True := h\n"
+                + "theorem ok_app (h : Nat) : Nat := Nat.succ h\n",
                 encoding="utf-8",
             )
             findings = re_mod.emulate_review(pkg)
             msgs = "\n".join(f.message for f in findings)
             self.assertIn("lemma_2_4_forward", msgs)
             self.assertIn("pass_through", msgs)
-            self.assertNotIn("thm_main", msgs)
+            self.assertNotIn("ok_app", msgs)
 
-    def test_char_literal_does_not_mask_sorry_or_admit_and_empty_nonvacuity_fails(self) -> None:
+    def test_char_literal_does_not_mask_sorry_and_empty_nonvacuity_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pkg = _write_clean_package(Path(tmp))
             (pkg / "Papers" / "arxiv_2601_00001" / "NonVacuity.lean").write_text(
@@ -139,15 +149,16 @@ class TestReviewEmulator(unittest.TestCase):
             main_lean = pkg / "Papers" / "arxiv_2601_00001" / "Main.lean"
             main_lean.write_text(
                 main_lean.read_text(encoding="utf-8")
-                + "\ndef q : Char := '\"'\ntheorem bad : False := by sorry\n",
+                + "\ndef q : Char := '\"'\npublic axiom badAx : False\ntheorem bad : False := by sorry\n",
                 encoding="utf-8",
             )
             findings = re_mod.emulate_review(pkg)
             msgs = "\n".join(f.message for f in findings)
             self.assertIn("NonVacuity.lean", msgs)
             self.assertIn("sorry", msgs)
+            self.assertIn("axiom", msgs)
 
-    def test_malformed_yaml_does_not_crash(self) -> None:
+    def test_malformed_yaml_and_missing_pkg_and_lake_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pkg = _write_clean_package(Path(tmp))
             (pkg / "formalization.yaml").write_text(
@@ -155,6 +166,12 @@ class TestReviewEmulator(unittest.TestCase):
             )
             findings = re_mod.emulate_review(pkg)
             self.assertTrue(any(f.pillar == "docs-and-attribution" for f in findings))
+            self.assertEqual(re_mod.main([str(Path(tmp) / "missing_dir")]), 1)
+
+            with mock.patch.object(re_mod.subprocess, "run", side_effect=FileNotFoundError("lake")):
+                gate_findings = re_mod.run_lake_gates(pkg, re_mod._find_lean_files(pkg))
+                self.assertEqual(len(gate_findings), 1)
+                self.assertIn("could not run", gate_findings[0].message)
 
 
 if __name__ == "__main__":
