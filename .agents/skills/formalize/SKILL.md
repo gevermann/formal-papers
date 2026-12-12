@@ -58,7 +58,7 @@ lake exe module-system Papers.<mod_id>
 lake exe axioms --root Papers
 python3 "$FP_DIR/scripts/check_source_options.py" Papers/<mod_id>
 python3 "$FP_DIR/scripts/formalization_yaml.py" validate formalization.yaml
-python3 "$FP_DIR/scripts/review_emulator.py" . --strict
+if [ -f "$FP_DIR/scripts/review_emulator.py" ]; then python3 "$FP_DIR/scripts/review_emulator.py" . --strict; fi
 python3 "$FP_DIR/scripts/doctor.py" check-pr --repo-dir <repo_dir> --arxiv <id>
 ```
 
