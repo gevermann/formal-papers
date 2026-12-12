@@ -354,6 +354,37 @@ def check_suitability_and_scope(
                     )
                 )
 
+    # 5. External-theorem / unproved-prerequisite hypothesis binders (e.g. `habc`, `hcon23*`)
+    ext_hyp_re = re.compile(
+        r"^\s*(?:private\s+|protected\s+)?(?:theorem|lemma)\s+([A-Za-z0-9_']+)([\s\S]*?):=\s*(?:by\b|$)",
+        re.M,
+    )
+    for p in lean_files:
+        stripped = _strip_lean(p.read_text(encoding="utf-8", errors="replace"))
+        for m in ext_hyp_re.finditer(stripped):
+            decl, sig = m.group(1), m.group(2)
+            for hm in re.finditer(
+                r"\(([A-Za-z0-9_']+)\s*:\s*[^)]*(?:MasonStothers|Prop28|step_or_|→[^)]*\.det\s*≠\s*0)",
+                sig,
+            ):
+                line_no = stripped[: m.start()].count("\n") + 1
+                findings.append(
+                    Finding(
+                        pillar="suitability-and-scope",
+                        severity="warning",
+                        path=_rel(p, pkg_dir),
+                        line=line_no,
+                        message=(
+                            f"`{decl}` takes an unproved external/published prerequisite parameter `{hm.group(1)}`; "
+                            "`formal-papers-bot` rejects theorems that parameterize cited prerequisites instead of proving them."
+                        ),
+                        fix=(
+                            f"Formalize the underlying prerequisite in `Papers/` (or as a valid `PaperLib` `megatheorem`) "
+                            f"and remove `{hm.group(1)}` from `{decl}`."
+                        ),
+                    )
+                )
+
     return findings
 
 

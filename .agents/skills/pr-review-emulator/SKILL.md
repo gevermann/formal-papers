@@ -24,7 +24,7 @@ Use `review_emulator.py` as a fast preflight (not a substitute for `formal-paper
 
 1. **`[suitability-and-scope]`**
    - Formalize **every** formalizable compiled `Theorem`, `Lemma`, `Proposition`, `Corollary`, and `Claim` in `.source` (do not declare a partial scope or omit sections unless they are unrefereed preprints or open conjectures).
-   - Never assume a theorem's conclusion as a hypothesis (`step_or_aiowf : ... → conclusion`), take unproved theorem inequalities as `structure` fields, or prove only `*_forward` of an equivalence without `*_converse` and the full `↔`.
+   - Never assume a theorem's conclusion as a hypothesis (`step_or_aiowf : ... → conclusion`), take unproved theorem inequalities as `structure` fields, take published prerequisites (`[VW03]`, `[Con23]`) as unproved theorem parameters, or prove only `*_forward` of an equivalence without `*_converse` and the full `↔`.
 2. **`[faithfulness]`**
    - Parameterize unrefereed preprints and open conjectures as explicit `: Prop` hypotheses; never introduce raw `axiom`s, `sorry`, `admit`, or `native_decide`.
    - Manually verify all Mathlib totalizations (`/ 0`, `ℕ` subtraction, `Real.log`, `Real.sqrt`, `tsum`, `deriv`) are guarded and provide unconditional witnesses in `NonVacuity.lean`.
