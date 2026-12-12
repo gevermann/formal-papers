@@ -299,7 +299,7 @@ def check_suitability_and_scope(
                 )
             )
 
-    # 3. Half-formalized equivalences (*_forward without *_converse or unsuffixed theorem)
+    # 3. Half-formalized equivalences (*_forward without *_converse) & one-sided bounds (*_upper without *_lower)
     for p in lean_files:
         stripped = _strip_lean(p.read_text(encoding="utf-8", errors="replace"))
         for idx, line in enumerate(stripped.splitlines(), 1):
@@ -318,6 +318,24 @@ def check_suitability_and_scope(
                             ),
                             fix=(
                                 f"If the source statement is an `iff`, prove `{stem}_converse` and expose `{stem}` (`↔`)."
+                            ),
+                        )
+                    )
+            m_up = re.match(r"^\s*(?:private\s+|protected\s+)?(?:theorem|lemma)\s+([A-Za-z0-9_.']+)_upper\b", line)
+            if m_up:
+                stem = m_up.group(1)
+                if f"{stem}_lower" not in thm_decls and stem not in thm_decls:
+                    findings.append(
+                        Finding(
+                            pillar="suitability-and-scope",
+                            severity="warning",
+                            path=_rel(p, pkg_dir),
+                            line=idx,
+                            message=(
+                                f"`{stem}_upper` has no matching `{stem}_lower` or two-sided `{stem}` theorem."
+                            ),
+                            fix=(
+                                f"If the source theorem is two-sided, formalize `{stem}_lower` and `{stem}`."
                             ),
                         )
                     )
@@ -426,7 +444,8 @@ def check_faithfulness(
             )
         )
     else:
-        nv_stripped = _strip_lean(nonvac_files[0].read_text(encoding="utf-8", errors="replace"))
+        nv_raw = nonvac_files[0].read_text(encoding="utf-8", errors="replace")
+        nv_stripped = _strip_lean(nv_raw)
         if not witness_re.search(nv_stripped):
             findings.append(
                 Finding(
@@ -436,6 +455,17 @@ def check_faithfulness(
                     line=1,
                     message="`NonVacuity.lean` contains no `example`, `theorem`, `lemma`, `instance`, or `def` witness.",
                     fix="Populate `NonVacuity.lean` with concrete unconditional joint-hypothesis witnesses.",
+                )
+            )
+        elif re.search(r"\b(?:Fin\s+1|Unit|PUnit|Measure\.dirac\s+0)\b", nv_stripped):
+            findings.append(
+                Finding(
+                    pillar="faithfulness",
+                    severity="warning",
+                    path=_rel(nonvac_files[0], pkg_dir),
+                    line=1,
+                    message="`NonVacuity.lean` references `Fin 1`, `Unit`, `PUnit`, or `Measure.dirac 0`; verify witnesses are non-degenerate.",
+                    fix="Ensure headline witnesses use non-trivial types (`n ≥ 2` / non-singleton spaces) rather than `Fin 1` or `Unit`.",
                 )
             )
 
@@ -526,6 +556,19 @@ def check_docs_and_attribution(
                     fix="Fix the invalid field in `formalization.yaml` and re-run `scripts/formalization_yaml.py validate`.",
                 )
             )
+        for idx, item in enumerate(_as_list(_as_dict(yaml_doc.get("status")).get("main_results"))):
+            rel_f = str(_as_dict(item).get("file", "")).strip()
+            if rel_f and not (pkg_dir / rel_f).is_file():
+                findings.append(
+                    Finding(
+                        pillar="docs-and-attribution",
+                        severity="error",
+                        path="formalization.yaml",
+                        line=1,
+                        message=f"`status.main_results[{idx}].file` references non-existent `{rel_f}`.",
+                        fix=f"Update `status.main_results[{idx}].file` to the existing `.lean` module path.",
+                    )
+                )
 
     src_entry = _formalized_source(yaml_doc)
     src_lic = str(src_entry.get("license", ""))
@@ -622,6 +665,35 @@ def check_docs_and_attribution(
                     fix="Omit hand-authored axiom lists from `README.md`; axioms are tracked solely via `status.axioms` in `formalization.yaml`.",
                 )
             )
+        for ref_m in re.finditer(r"\b(Papers/[A-Za-z0-9_./-]+\.lean)\b", line):
+            ref_path = ref_m.group(1)
+            if not (pkg_dir / ref_path).is_file():
+                findings.append(
+                    Finding(
+                        pillar="docs-and-attribution",
+                        severity="error",
+                        path="README.md",
+                        line=idx,
+                        message=f"`README.md` references non-existent file `{ref_path}`.",
+                        fix=f"Update `{ref_path}` in `README.md` to the actual file path.",
+                    )
+                )
+
+    # Check for leaked local .tex filenames/line numbers in Lean docstrings/comments
+    for p in lean_files:
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        for idx, line in enumerate(raw.splitlines(), 1):
+            if re.search(r"\b[A-Za-z0-9_-]+\.tex(?::\d+)?\b", line):
+                findings.append(
+                    Finding(
+                        pillar="docs-and-attribution",
+                        severity="warning",
+                        path=_rel(p, pkg_dir),
+                        line=idx,
+                        message="Lean comment/docstring references an uncommitted `.tex` filename/line number.",
+                        fix="Cite theorem/section numbers (e.g. `Theorem 1.2`, `Section 3`) instead of `.tex` filenames.",
+                    )
+                )
 
     return findings
 
@@ -670,6 +742,30 @@ def check_reuse_and_quality(pkg_dir: Path, lean_files: list[Path]) -> list[Findi
                     )
                 )
 
+            if re.match(r"^\s*import\s+all\b", line):
+                findings.append(
+                    Finding(
+                        pillar="reuse-and-quality",
+                        severity="error",
+                        path=_rel(p, pkg_dir),
+                        line=idx,
+                        message="`import all` bypasses Lean 4 module encapsulation.",
+                        fix="Promote genuinely needed declarations to `public` or refactor instead of using `import all`.",
+                    )
+                )
+
+            if re.match(r"^\s*@\[expose\]\s+public\s+section\b", line):
+                findings.append(
+                    Finding(
+                        pillar="reuse-and-quality",
+                        severity="error",
+                        path=_rel(p, pkg_dir),
+                        line=idx,
+                        message="Blanket `@[expose] public section` is forbidden.",
+                        fix="Use plain `public section` and apply `@[expose]` per declaration only where kernel reduction is needed.",
+                    )
+                )
+
             if re.match(r"^\s*public\s+import\s+Mathlib\.Tactic\.", line):
                 findings.append(
                     Finding(
@@ -681,6 +777,33 @@ def check_reuse_and_quality(pkg_dir: Path, lean_files: list[Path]) -> list[Findi
                         fix="Change `public import` to `import` for proof-only tactic dependencies.",
                     )
                 )
+
+        for idx, line in enumerate(masked_lines, 1):
+            if re.match(r"^\s*(?:·\s+)?change\b", line):
+                findings.append(
+                    Finding(
+                        pillar="reuse-and-quality",
+                        severity="warning",
+                        path=_rel(p, pkg_dir),
+                        line=idx,
+                        message="`change` tactic relies on definitional unfolding.",
+                        fix="Prefer explicit `rw`/`have`/`dsimp` lemmas over undocumented `change` defeq steps.",
+                    )
+                )
+            if idx < len(masked_lines) and re.match(r"^\s*(?:·\s+)?simp(?:\s+only)?\s+\[[^\]]+\]\s*$", line):
+                nxt = masked_lines[idx].strip()
+                if nxt and not nxt.startswith(("·", "theorem", "lemma", "def", "end", "--", "/-")):
+                    if re.match(r"^(?:ring|norm_num|linarith|nlinarith|omega|positivity|aesop|exact|rw)\b", nxt):
+                        findings.append(
+                            Finding(
+                                pillar="reuse-and-quality",
+                                severity="warning",
+                                path=_rel(p, pkg_dir),
+                                line=idx,
+                                message="Non-terminal `simp [...]` leaves intermediate goals to a closing tactic.",
+                                fix="Replace non-terminal `simp` with `simp only [...]` or `simpa [...] using ...`.",
+                            )
+                        )
 
         proj_lines = [
             idx for idx, line in enumerate(masked_lines, 1)

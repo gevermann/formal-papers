@@ -173,6 +173,31 @@ class TestReviewEmulator(unittest.TestCase):
                 self.assertEqual(len(gate_findings), 1)
                 self.assertIn("could not run", gate_findings[0].message)
 
+    def test_detects_bot_patterns_import_all_expose_upper_and_bad_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = _write_clean_package(Path(tmp))
+            main_lean = pkg / "Papers" / "arxiv_2601_00001" / "Main.lean"
+            main_lean.write_text(
+                "/- CC BY 4.0 attribution (foo.tex:12) -/\nmodule\nimport all Mathlib\n"
+                "@[expose] public section\n"
+                "namespace Papers.arxiv_2601_00001\n"
+                "theorem bound_upper : True := by\n  change True\n  simp [True.intro]\n  ring\n"
+                "end Papers.arxiv_2601_00001\n",
+                encoding="utf-8",
+            )
+            (pkg / "README.md").write_text(
+                (pkg / "README.md").read_text(encoding="utf-8")
+                + "\nSee `Papers/arxiv_2601_00001/Missing.lean`.\n",
+                encoding="utf-8",
+            )
+            findings = re_mod.emulate_review(pkg)
+            msgs = "\n".join(f.message for f in findings)
+            self.assertIn("import all", msgs)
+            self.assertIn("@[expose] public section", msgs)
+            self.assertIn("bound_upper", msgs)
+            self.assertIn("Missing.lean", msgs)
+            self.assertIn(".tex", msgs)
+
 
 if __name__ == "__main__":
     unittest.main()
